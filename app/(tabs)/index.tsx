@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Pressable,
   SafeAreaView,
@@ -7,54 +7,47 @@ import {
   Text,
   View,
 } from "react-native";
-
-import { questions as rawQuestions } from "../../questions.js";
-
-type QuestionType = "multiple" | "truefalse" | "checkbox";
-
-type Choices = Record<string, string>;
-
-interface BaseQuestion {
-  id: number;
-  type: QuestionType;
-  question: string;
-  choices: Choices;
-}
-
-interface MultipleOrTFQuestion extends BaseQuestion {
-  type: "multiple" | "truefalse";
-  answer: string;
-}
-
-interface CheckboxQuestion extends BaseQuestion {
-  type: "checkbox";
-  answer: string[];
-}
-
-type Question = MultipleOrTFQuestion | CheckboxQuestion;
-
-const questions = rawQuestions as Question[];
+import { Question, useQuiz } from "../QuizContext";
 
 type ScreenName = "Home" | "Quiz" | "Result";
 type AnswerValue = string | string[];
 
-export default function HomeScreen() {
+export default function PreviewQuizScreen() {
+  const { questions, timerSeconds } = useQuiz();
+
   const [screen, setScreen] = useState<ScreenName>("Home");
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [answers, setAnswers] = useState<Record<number, AnswerValue>>({});
   const [currentScore, setCurrentScore] = useState<number>(0);
   const [highestScore, setHighestScore] = useState<number>(0);
 
+  const [timeLeft, setTimeLeft] = useState<number>(timerSeconds);
+  const [isTimerRunning, setIsTimerRunning] = useState<boolean>(false);
+
   const totalQuestions = questions.length;
   const currentQuestion: Question = questions[currentIndex];
   const isFirst = currentIndex === 0;
   const isLast = currentIndex === totalQuestions - 1;
+
+  useEffect(() => {
+    if (screen === "Home") {
+      setTimeLeft(timerSeconds);
+      setIsTimerRunning(false);
+    }
+  }, [timerSeconds, screen]);
 
   const startQuiz = () => {
     setAnswers({});
     setCurrentIndex(0);
     setCurrentScore(0);
     setScreen("Quiz");
+
+    if (timerSeconds > 0) {
+      setTimeLeft(timerSeconds);
+      setIsTimerRunning(true);
+    } else {
+      setIsTimerRunning(false);
+    }
   };
 
   const handleSelectChoice = (choiceKey: string) => {
@@ -126,6 +119,7 @@ export default function HomeScreen() {
     setCurrentScore(score);
     setHighestScore((prev) => (score > prev ? score : prev));
     setScreen("Result");
+    setIsTimerRunning(false);
   };
 
   const tryAgain = () => {
@@ -133,6 +127,13 @@ export default function HomeScreen() {
     setCurrentIndex(0);
     setCurrentScore(0);
     setScreen("Quiz");
+
+    if (timerSeconds > 0) {
+      setTimeLeft(timerSeconds);
+      setIsTimerRunning(true);
+    } else {
+      setIsTimerRunning(false);
+    }
   };
 
   const getQuestionTypeLabel = (q: Question): string => {
@@ -141,16 +142,56 @@ export default function HomeScreen() {
     return "Multiple Choice";
   };
 
+  const formatTime = (seconds: number) => {
+    if (seconds <= 0) return "00:00";
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  };
+
+  useEffect(() => {
+    if (!isTimerRunning) return;
+
+    if (timeLeft <= 0) {
+      const score = calculateScore();
+      setCurrentScore(score);
+      setHighestScore((prev) => (score > prev ? score : prev));
+      setScreen("Result");
+      setIsTimerRunning(false);
+      return;
+    }
+
+    const id = setTimeout(() => {
+      setTimeLeft((prev) => prev - 1);
+    }, 1000);
+
+    return () => clearTimeout(id);
+  }, [isTimerRunning, timeLeft]);
+
   if (screen === "Home") {
     return (
       <SafeAreaView style={styles.container}>
-        <Text style={styles.title}>Quiz App</Text>
-        <Text style={styles.subtitle}>
-          Test your basic programming knowledge.
-        </Text>
-        <Pressable style={styles.primaryButton} onPress={startQuiz}>
-          <Text style={styles.primaryButtonText}>Start Quiz</Text>
-        </Pressable>
+        <View style={styles.homeCenter}>
+          <Text style={styles.title}>Quiz App</Text>
+          <Text style={styles.subtitle}>
+            Test your basic programming knowledge.
+          </Text>
+          <Pressable
+            style={({ pressed }) => [
+              styles.primaryButton,
+              pressed && styles.buttonPressed,
+            ]}
+            onPress={startQuiz}
+          >
+            <Text style={styles.primaryButtonText}>Start Quiz</Text>
+          </Pressable>
+          <Text style={styles.smallText}>
+            Current timer:{" "}
+            {timerSeconds > 0
+              ? `${timerSeconds} seconds (${formatTime(timerSeconds)})`
+              : "No timer set"}
+          </Text>
+        </View>
       </SafeAreaView>
     );
   }
@@ -161,9 +202,16 @@ export default function HomeScreen() {
 
     return (
       <SafeAreaView style={styles.container}>
-        <Text style={styles.smallText}>
-          Question {currentIndex + 1} of {totalQuestions}
-        </Text>
+        <View style={styles.quizHeaderRow}>
+          <Text style={styles.smallText}>
+            Question {currentIndex + 1} of {totalQuestions}
+          </Text>
+          {timerSeconds > 0 && (
+            <Text style={styles.timerText}>
+              Time left: {formatTime(timeLeft)}
+            </Text>
+          )}
+        </View>
 
         <View style={styles.progressBar}>
           <View
@@ -183,9 +231,10 @@ export default function HomeScreen() {
               return (
                 <Pressable
                   key={key}
-                  style={[
+                  style={({ pressed }) => [
                     styles.choiceButton,
                     selected && styles.choiceButtonSelected,
+                    pressed && styles.buttonPressed,
                   ]}
                   onPress={() => handleSelectChoice(key)}
                 >
@@ -205,7 +254,11 @@ export default function HomeScreen() {
 
         <View style={styles.navigationRow}>
           <Pressable
-            style={[styles.navButton, isFirst && styles.navButtonDisabled]}
+            style={({ pressed }) => [
+              styles.navButton,
+              isFirst && styles.navButtonDisabled,
+              !isFirst && pressed && styles.buttonPressed,
+            ]}
             onPress={() => !isFirst && setCurrentIndex((i) => i - 1)}
             disabled={isFirst}
           >
@@ -220,9 +273,10 @@ export default function HomeScreen() {
           </Pressable>
 
           <Pressable
-            style={[
+            style={({ pressed }) => [
               styles.navButton,
               !canGoNext && styles.navButtonDisabled,
+              canGoNext && pressed && styles.buttonPressed,
             ]}
             onPress={() => {
               if (!canGoNext) return;
@@ -262,18 +316,27 @@ export default function HomeScreen() {
           Your Score: {currentScore} / {totalQuestions} ({percentage}%)
         </Text>
         <Text style={styles.resultText}>
-          Highest Score: {highestScore} / {totalQuestions}
+          Highest Score (this session): {highestScore} / {totalQuestions}
         </Text>
         <Text style={styles.feedbackText}>{feedback}</Text>
       </View>
 
       <View style={styles.navigationRow}>
-        <Pressable style={styles.navButton} onPress={tryAgain}>
+        <Pressable
+          style={({ pressed }) => [
+            styles.navButton,
+            pressed && styles.buttonPressed,
+          ]}
+          onPress={tryAgain}
+        >
           <Text style={styles.navButtonText}>Try Again</Text>
         </Pressable>
 
         <Pressable
-          style={styles.navButton}
+          style={({ pressed }) => [
+            styles.navButton,
+            pressed && styles.buttonPressed,
+          ]}
           onPress={() => setScreen("Home")}
         >
           <Text style={styles.navButtonText}>Back to Home</Text>
@@ -289,17 +352,26 @@ const styles = StyleSheet.create({
     padding: 16,
     backgroundColor: "#f5f5f5",
   },
+  homeCenter: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  buttonPressed: {
+    transform: [{ scale: 0.96 }],
+    opacity: 0.85,
+  },
   title: {
     fontSize: 28,
     fontWeight: "bold",
     textAlign: "center",
-    marginVertical: 24,
+    marginBottom: 12,
   },
   subtitle: {
     fontSize: 16,
     textAlign: "center",
     color: "#555",
-    marginBottom: 16,
+    marginBottom: 24,
   },
   smallText: {
     fontSize: 14,
@@ -313,12 +385,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     borderRadius: 8,
     alignSelf: "center",
-    marginTop: 24,
+    marginTop: 8,
+    marginBottom: 8,
   },
   primaryButtonText: {
     color: "#fff",
     fontSize: 18,
     fontWeight: "bold",
+  },
+  quizHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  timerText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#d9534f",
   },
   progressBar: {
     height: 8,
